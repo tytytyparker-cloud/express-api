@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Snap</title>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    :root {
+      --bg: #0c0c11;
+      --surface: #141419;
+      --border: #1f1f2e;
+      --text: #ddd;
+      --dim: #555;
+      --accent: #7c5cfc;
+      --glow: rgba(124, 92, 252, 0.15);
+    }
+    body {
+      font-family: -apple-system, 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+    }
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 600;
+      margin-bottom: 0.4rem;
+      letter-spacing: -0.02em;
+    }
+    .sub { color: var(--dim); font-size: 0.9rem; margin-bottom: 2rem; }
+    .sub kbd {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0.15rem 0.4rem;
+      font-size: 0.8rem;
+      font-family: inherit;
+    }
+
+    .zone {
+      width: 90vw;
+      max-width: 600px;
+      min-height: 300px;
+      border: 2px dashed var(--border);
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 0.5rem;
+      transition: all 0.3s;
+      position: relative;
+      overflow: hidden;
+    }
+    .zone.has-image {
+      border-style: solid;
+      border-color: var(--accent);
+      box-shadow: 0 0 40px var(--glow);
+      min-height: auto;
+    }
+    .zone.highlight {
+      border-color: var(--accent);
+      background: rgba(124, 92, 252, 0.04);
+    }
+
+    .placeholder { color: var(--dim); font-size: 0.95rem; }
+
+    .zone img {
+      max-width: 100%;
+      max-height: 70vh;
+      border-radius: 12px;
+      display: block;
+      cursor: grab;
+    }
+    .zone img:active { cursor: grabbing; }
+
+    .actions {
+      display: flex;
+      gap: 0.5rem;
+      margin-top: 1.25rem;
+    }
+
+    .btn {
+      padding: 0.5rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--text);
+      font-size: 0.82rem;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn:hover {
+      border-color: var(--accent);
+      box-shadow: 0 0 16px var(--glow);
+    }
+    .btn-accent {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 1.5rem;
+      background: var(--surface);
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      padding: 0.6rem 1.2rem;
+      font-size: 0.82rem;
+      color: var(--accent);
+      transform: translateY(120%);
+      transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+      z-index: 10;
+    }
+    .toast.show { transform: translateY(0); }
+
+    .history {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: 600px;
+      margin-top: 1.5rem;
+    }
+    .history img {
+      width: 56px;
+      height: 56px;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .history img:hover {
+      border-color: var(--accent);
+      transform: scale(1.1);
+    }
+
+    .tip {
+      position: fixed;
+      bottom: 1.5rem;
+      left: 1.5rem;
+      color: var(--dim);
+      font-size: 0.75rem;
+      max-width: 280px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+
+<h1>Snap</h1>
+<p class="sub"><kbd>Ctrl</kbd>+<kbd>V</kbd> to paste a screenshot. Drag the image anywhere.</p>
+
+<div class="zone" id="zone">
+  <span class="placeholder">Paste or drop a screenshot here</span>
+</div>
+
+<div class="actions" id="actions" style="display:none">
+  <button class="btn" id="copyBtn">Copy image</button>
+  <button class="btn btn-accent" id="downloadBtn">Save .png</button>
+  <button class="btn" id="clearBtn">Clear</button>
+</div>
+
+<div class="history" id="history"></div>
+<div class="toast" id="toast"></div>
+<div class="tip">Tip: Drag the image directly from here into Claude.ai, Slack, Discord, or any chat.</div>
+
+<script>
+const zone = document.getElementById('zone');
+const actions = document.getElementById('actions');
+const historyEl = document.getElementById('history');
+let currentBlob = null;
+let snapHistory = [];
+
+// ── Paste ──
+document.addEventListener('paste', (e) => {
+  const items = e.clipboardData?.items;
+  if (!items) return;
+
+  for (const item of items) {
+    if (item.type.startsWith('image/')) {
+      e.preventDefault();
+      handleBlob(item.getAsFile());
+      return;
+    }
+  }
+});
+
+// ── Drop ──
+zone.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  zone.classList.add('highlight');
+});
+zone.addEventListener('dragleave', () => zone.classList.remove('highlight'));
+zone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  zone.classList.remove('highlight');
+  const file = e.dataTransfer.files[0];
+  if (file?.type.startsWith('image/')) handleBlob(file);
+});
+
+// ── Handle image ──
+function handleBlob(blob) {
+  currentBlob = blob;
+  const url = URL.createObjectURL(blob);
+
+  zone.innerHTML = `<img src="${url}" draggable="true" id="snapImg">`;
+  zone.classList.add('has-image');
+  actions.style.display = 'flex';
+
+  // Make the image draggable as a file
+  const img = document.getElementById('snapImg');
+  img.addEventListener('dragstart', (e) => {
+    e.dataTransfer.setData('text/uri-list', url);
+    e.dataTransfer.setData('text/plain', url);
+  });
+
+  // Add to history
+  const thumbUrl = URL.createObjectURL(blob);
+  snapHistory.unshift({ url: thumbUrl, blob });
+  if (snapHistory.length > 12) snapHistory.pop();
+  renderHistory();
+
+  toast('Screenshot captured - drag it where you need it');
+}
+
+// ── History ──
+function renderHistory() {
+  historyEl.innerHTML = snapHistory
+    .map((s, i) => `<img src="${s.url}" data-idx="${i}" title="Click to restore">`)
+    .join('');
+
+  historyEl.querySelectorAll('img').forEach(img => {
+    img.addEventListener('click', () => {
+      const idx = parseInt(img.dataset.idx);
+      handleBlob(snapHistory[idx].blob);
+    });
+  });
+}
+
+// ── Actions ──
+document.getElementById('copyBtn').addEventListener('click', async () => {
+  if (!currentBlob) return;
+  try {
+    const pngBlob = await convertToPng(currentBlob);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+    toast('Copied to clipboard');
+  } catch { toast('Copy failed - try right-click > Copy'); }
+});
+
+document.getElementById('downloadBtn').addEventListener('click', () => {
+  if (!currentBlob) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(currentBlob);
+  a.download = `snap-${Date.now()}.png`;
+  a.click();
+  toast('Saved');
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  zone.innerHTML = '<span class="placeholder">Paste or drop a screenshot here</span>';
+  zone.classList.remove('has-image');
+  actions.style.display = 'none';
+  currentBlob = null;
+});
+
+function convertToPng(blob) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      c.getContext('2d').drawImage(img, 0, 0);
+      c.toBlob(resolve, 'image/png');
+    };
+    img.src = URL.createObjectURL(blob);
+  });
+}
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2500);
+}
+</script>
+
+</body>
+</html>
